@@ -12,6 +12,11 @@ function friendly(message: string): string {
   if (/invalid_code/i.test(message)) return 'Código de grupo não encontrado.';
   if (/not_authenticated/i.test(message)) return 'Não foi possível entrar. Tente de novo.';
   if (/anonymous sign-ins are disabled/i.test(message)) return 'O login anônimo está desligado no Supabase.';
+  if (/rate limit|too many|security purposes/i.test(message)) return 'Muitas tentativas. Aguarde um minuto e tente de novo.';
+  if (/token has expired|invalid/i.test(message) && /otp|token|code/i.test(message)) return 'Código inválido ou expirado. Peça um novo.';
+  if (/already (been )?registered|already exists|email_exists/i.test(message)) return 'Este e-mail já está em uso em outra conta. Use “Entrar com e-mail”.';
+  if (/signups? not allowed|user not found/i.test(message)) return 'Não existe conta com este e-mail.';
+  if (/invalid.*email|email.*invalid|unable to validate email/i.test(message)) return 'E-mail inválido.';
   return message;
 }
 
@@ -51,6 +56,37 @@ export function createSupabaseRemote(): Remote {
       const { data, error } = await c.auth.signInAnonymously();
       if (error || !data.user) return fail(error ?? { message: 'not_authenticated' });
       return data.user.id;
+    },
+
+    async getAccount() {
+      const c = await client();
+      const { data } = await c.auth.getSession(); // também processa o link do e-mail, se a página veio dele
+      if (!data.session) return null;
+      const { data: u, error } = await c.auth.getUser();
+      if (error || !u.user) return null;
+      return {
+        email: u.user.email ?? null,
+        pendingEmail: u.user.new_email ?? null,
+        isAnonymous: Boolean(u.user.is_anonymous),
+      };
+    },
+
+    async linkEmail(email) {
+      const c = await client();
+      const { error } = await c.auth.updateUser({ email });
+      if (error) fail(error);
+    },
+
+    async requestSignIn(email) {
+      const c = await client();
+      const { error } = await c.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+      if (error) fail(error);
+    },
+
+    async verifyCode(email, code, kind) {
+      const c = await client();
+      const { error } = await c.auth.verifyOtp({ email, token: code, type: kind === 'link' ? 'email_change' : 'email' });
+      if (error) fail(error);
     },
 
     async createGroup(name) {

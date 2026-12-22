@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/Modal';
+import { AccountCard } from '../components/AccountCard';
 import { SyncBadge } from '../components/SyncBadge';
 import { formatDateTime } from '../domain/format';
 import { formatGroupCode } from '../domain/groupCode';
@@ -76,6 +77,8 @@ export function Group({ sync, onBack }: Props) {
             </button>
           </section>
 
+          <AccountCard sync={sync} allowSignIn={false} />
+
           <button className="btn btn-danger btn-wide" onClick={() => setConfirmLeave(true)}>
             Sair do grupo
           </button>
@@ -133,6 +136,8 @@ export function Group({ sync, onBack }: Props) {
               Entrar no grupo
             </button>
           </section>
+
+          <AccountCard sync={sync} allowSignIn />
 
           {!sync.view.online && <p className="info">Você está offline. Conecte-se à internet para criar ou entrar num grupo.</p>}
           {error && <p className="error" role="alert">{error}</p>}

@@ -173,6 +173,12 @@ Sem configuração, o app é 100% local e a tela "Grupo online" só explica isso
 
 > **Nunca coloque a chave `service_role` no app.** Use só a chave pública (`anon`). A segurança vem das regras de acesso (RLS) do SQL: só membros do grupo leem e gravam, e só quem registrou uma partida pode excluí-la. Essas variáveis são embutidas no app na hora do build, por isso a chave precisa ser a pública.
 
+### Proteger a conta com e-mail (opcional)
+
+Por padrão a conta online é anônima e vive só neste aparelho. Na tela **Grupo online** há o cartão **Proteger minha conta**: você informa um e-mail, recebe um código de números e confirma. A conta anônima atual é a que ganha o e-mail, então as partidas já registradas continuam suas. Em outro aparelho (ou depois de limpar o navegador), use **Entrar com e-mail** e depois entre no grupo pelo código.
+
+Para o código chegar por e-mail, no Supabase (**Authentication → Email Templates**) inclua `{{ .Token }}` nos modelos **Change Email Address** e **Magic Link**, por exemplo: `Seu código: {{ .Token }}`. Sem isso o e-mail traz só um link, que não funciona no app.
+
 ### Como funciona
 
 - Uma pessoa **cria o grupo** e passa o **código** (8 caracteres, ex.: `ABCD-EFGH`) para as outras, que escolhem **Entrar com código**.
@@ -228,7 +234,7 @@ O teste "recarregar offline no meio do jogo" é **manual**, porque depende do se
 
 ## Fora desta versão
 
-Reconhecimento de voz, placar ao vivo em outro aparelho, contas de usuário, melhor de 3 sets e controle do saque por jogador.
+Reconhecimento de voz, placar ao vivo em outro aparelho, login obrigatório (a proteção por e-mail é opcional), melhor de 3 sets e controle do saque por jogador.
 
 ## Observação sobre dependências
 

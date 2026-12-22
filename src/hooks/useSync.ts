@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidGroupCode, normalizeGroupCode } from '../domain/groupCode';
 import type { SyncView } from '../domain/sync';
 import { isNetworkError, runSync } from '../sync/engine';
-import type { GroupInfo, Remote } from '../sync/types';
+import { normalizeEmail, normalizeOtp } from '../domain/email';
+import type { AccountInfo, AccountRemote, GroupInfo, Remote } from '../sync/types';
 import type { Repo } from '../storage/repo';
 
 /**
@@ -110,9 +111,85 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     setVersion((v) => v + 1);
   }, [repo, refresh]);
 
+  // ---- conta protegida por e-mail (opcional) ----
+  const [account, setAccount] = useState<AccountInfo | null>(null);
+
+  const loadAccount = useCallback(async () => {
+    if (!remote?.getAccount) return;
+    try {
+      setAccount(await remote.getAccount());
+    } catch {
+      /* offline: mantém o último estado conhecido */
+    }
+  }, [remote]);
+
+  // ao abrir o app (inclui voltar do link do e-mail) e quando o grupo muda
+  useEffect(() => {
+    if (enabled && group) void loadAccount();
+  }, [enabled, group, loadAccount]);
+
+  /** Roda uma ação de conta e traduz o erro. Devolve a mensagem, ou null se deu certo. */
+  const accountAction = useCallback(
+    async (fn: (r: AccountRemote) => Promise<void>): Promise<string | null> => {
+      if (!remote?.getAccount || !remote.linkEmail || !remote.requestSignIn || !remote.verifyCode) {
+        return 'O recurso online não está configurado neste app.';
+      }
+      try {
+        await fn(remote as AccountRemote);
+        return null;
+      } catch (e) {
+        if (isNetworkError(e)) return 'Sem conexão com o servidor. Tente de novo quando estiver online.';
+        return e instanceof Error ? e.message : 'Não foi possível concluir.';
+      }
+    },
+    [remote],
+  );
+
+  const linkEmail = useCallback(
+    async (email: string) => {
+      const m = await accountAction((r) => r.linkEmail(normalizeEmail(email)));
+      if (m === null) await loadAccount();
+      return m;
+    },
+    [accountAction, loadAccount],
+  );
+  const requestSignIn = useCallback((email: string) => accountAction((r) => r.requestSignIn(normalizeEmail(email))), [accountAction]);
+  const verifyCode = useCallback(
+    async (email: string, code: string, kind: 'link' | 'signin') => {
+      const m = await accountAction((r) => r.verifyCode(normalizeEmail(email), normalizeOtp(code), kind));
+      if (m === null) {
+        await loadAccount();
+        if (remote) setUserId(await remote.ensureSession().catch(() => null));
+        setVersion((v) => v + 1);
+        void run();
+      }
+      return m;
+    },
+    [accountAction, loadAccount, remote, run],
+  );
+
   const view: SyncView = useMemo(() => ({ online, syncing, pending, failed }), [online, syncing, pending, failed]);
 
-  return { configured: remote !== null, group, userId, pending, lastSync, error, view, version, refresh, run, createGroup, joinGroup, leave };
+  return {
+    configured: remote !== null,
+    group,
+    userId,
+    pending,
+    lastSync,
+    error,
+    view,
+    version,
+    refresh,
+    run,
+    createGroup,
+    joinGroup,
+    leave,
+    account,
+    loadAccount,
+    linkEmail,
+    requestSignIn,
+    verifyCode,
+  };
 }
 
 export type SyncApi = ReturnType<typeof useSync>;

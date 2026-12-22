@@ -24,8 +24,27 @@ export interface OutboxOp {
   lastError: string | null;
 }
 
+/** Situação da conta: anônima ou protegida por e-mail. */
+export interface AccountInfo {
+  email: string | null;
+  /** E-mail informado que ainda não foi confirmado. */
+  pendingEmail: string | null;
+  isAnonymous: boolean;
+}
+
+/** Proteção opcional da conta por e-mail (o app funciona sem ela). */
+export interface AccountRemote {
+  getAccount(): Promise<AccountInfo | null>;
+  /** Liga um e-mail à conta atual e envia a confirmação. */
+  linkEmail(email: string): Promise<void>;
+  /** Entra numa conta já protegida (outro aparelho ou dados apagados). */
+  requestSignIn(email: string): Promise<void>;
+  /** Confirma com o código recebido por e-mail. */
+  verifyCode(email: string, code: string, kind: 'link' | 'signin'): Promise<void>;
+}
+
 /** O que o motor de sincronização precisa do servidor. */
-export interface Remote {
+export interface Remote extends Partial<AccountRemote> {
   /** Garante o login anônimo e devolve o ID do usuário. */
   ensureSession(): Promise<string>;
   createGroup(name: string): Promise<GroupInfo>;
