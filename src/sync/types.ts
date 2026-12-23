@@ -35,12 +35,10 @@ export interface AccountInfo {
 /** Proteção opcional da conta por e-mail (o app funciona sem ela). */
 export interface AccountRemote {
   getAccount(): Promise<AccountInfo | null>;
-  /** Liga um e-mail à conta atual e envia a confirmação. */
+  /** Liga um e-mail à conta atual e envia o link de confirmação. */
   linkEmail(email: string): Promise<void>;
-  /** Entra numa conta já protegida (outro aparelho ou dados apagados). */
+  /** Envia o link para entrar numa conta já protegida (outro aparelho ou dados apagados). */
   requestSignIn(email: string): Promise<void>;
-  /** Confirma com o código recebido por e-mail. */
-  verifyCode(email: string, code: string, kind: 'link' | 'signin'): Promise<void>;
 }
 
 /** O que o motor de sincronização precisa do servidor. */

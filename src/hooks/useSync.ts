@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidGroupCode, normalizeGroupCode } from '../domain/groupCode';
 import type { SyncView } from '../domain/sync';
 import { isNetworkError, runSync } from '../sync/engine';
-import { normalizeEmail, normalizeOtp } from '../domain/email';
+import { normalizeEmail } from '../domain/email';
 import type { AccountInfo, AccountRemote, GroupInfo, Remote } from '../sync/types';
 import type { Repo } from '../storage/repo';
 
@@ -128,10 +128,41 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     if (enabled && group) void loadAccount();
   }, [enabled, group, loadAccount]);
 
+  // volta do link do e-mail: o Supabase lê o token da URL ao criar o cliente
+  const [accountNotice, setAccountNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled || !remote) return;
+    const hash = window.location.hash;
+    if (!/access_token=|error_code=|error_description=/.test(hash)) return;
+    const params = new URLSearchParams(hash.replace(/^#/, ''));
+    if (params.get('error_code') || params.get('error')) {
+      setAccountNotice(
+        params.get('error_code') === 'otp_expired'
+          ? 'O link do e-mail expirou ou já foi usado. Peça um novo.'
+          : 'Não foi possível confirmar pelo link. Peça um novo.',
+      );
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      return;
+    }
+    void (async () => {
+      try {
+        const a = await remote.getAccount?.();
+        setAccount(a ?? null);
+        setUserId(await remote.ensureSession());
+        setAccountNotice(a && !a.isAnonymous ? 'E-mail confirmado! Sua conta está protegida.' : null);
+        setVersion((v) => v + 1);
+        void run();
+      } catch {
+        setAccountNotice('Não foi possível confirmar agora. Tente de novo com internet.');
+      }
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    })();
+  }, [enabled, remote, run]);
+
   /** Roda uma ação de conta e traduz o erro. Devolve a mensagem, ou null se deu certo. */
   const accountAction = useCallback(
     async (fn: (r: AccountRemote) => Promise<void>): Promise<string | null> => {
-      if (!remote?.getAccount || !remote.linkEmail || !remote.requestSignIn || !remote.verifyCode) {
+      if (!remote?.getAccount || !remote.linkEmail || !remote.requestSignIn ) {
         return 'O recurso online não está configurado neste app.';
       }
       try {
@@ -154,19 +185,6 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     [accountAction, loadAccount],
   );
   const requestSignIn = useCallback((email: string) => accountAction((r) => r.requestSignIn(normalizeEmail(email))), [accountAction]);
-  const verifyCode = useCallback(
-    async (email: string, code: string, kind: 'link' | 'signin') => {
-      const m = await accountAction((r) => r.verifyCode(normalizeEmail(email), normalizeOtp(code), kind));
-      if (m === null) {
-        await loadAccount();
-        if (remote) setUserId(await remote.ensureSession().catch(() => null));
-        setVersion((v) => v + 1);
-        void run();
-      }
-      return m;
-    },
-    [accountAction, loadAccount, remote, run],
-  );
 
   const view: SyncView = useMemo(() => ({ online, syncing, pending, failed }), [online, syncing, pending, failed]);
 
@@ -188,7 +206,8 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     loadAccount,
     linkEmail,
     requestSignIn,
-    verifyCode,
+    accountNotice,
+    clearAccountNotice: () => setAccountNotice(null),
   };
 }
 

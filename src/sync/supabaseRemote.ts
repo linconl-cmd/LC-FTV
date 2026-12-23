@@ -13,11 +13,15 @@ function friendly(message: string): string {
   if (/not_authenticated/i.test(message)) return 'Não foi possível entrar. Tente de novo.';
   if (/anonymous sign-ins are disabled/i.test(message)) return 'O login anônimo está desligado no Supabase.';
   if (/rate limit|too many|security purposes/i.test(message)) return 'Muitas tentativas. Aguarde um minuto e tente de novo.';
-  if (/token has expired|invalid/i.test(message) && /otp|token|code/i.test(message)) return 'Código inválido ou expirado. Peça um novo.';
-  if (/already (been )?registered|already exists|email_exists/i.test(message)) return 'Este e-mail já está em uso em outra conta. Use “Entrar com e-mail”.';
+    if (/already (been )?registered|already exists|email_exists/i.test(message)) return 'Este e-mail já está em uso em outra conta. Use “Entrar com e-mail”.';
   if (/signups? not allowed|user not found/i.test(message)) return 'Não existe conta com este e-mail.';
   if (/invalid.*email|email.*invalid|unable to validate email/i.test(message)) return 'E-mail inválido.';
   return message;
+}
+
+/** Para onde o link do e-mail leva: a raiz do app (com a subpasta, se houver). */
+function returnUrl(): string {
+  return new URL(import.meta.env.BASE_URL, window.location.origin).href;
 }
 
 /** Cliente carregado só quando preciso: o app offline não paga esse custo. */
@@ -48,15 +52,17 @@ export function createSupabaseRemote(): Remote {
     }
   }
 
+  async function ensureSession(): Promise<string> {
+    const c = await client();
+    const current = await c.auth.getSession();
+    if (current.data.session?.user) return current.data.session.user.id;
+    const { data, error } = await c.auth.signInAnonymously();
+    if (error || !data.user) return fail(error ?? { message: 'not_authenticated' });
+    return data.user.id;
+  }
+
   return {
-    async ensureSession() {
-      const c = await client();
-      const current = await c.auth.getSession();
-      if (current.data.session?.user) return current.data.session.user.id;
-      const { data, error } = await c.auth.signInAnonymously();
-      if (error || !data.user) return fail(error ?? { message: 'not_authenticated' });
-      return data.user.id;
-    },
+    ensureSession,
 
     async getAccount() {
       const c = await client();
@@ -72,20 +78,15 @@ export function createSupabaseRemote(): Remote {
     },
 
     async linkEmail(email) {
+      await ensureSession(); // quem ainda não tem conta ganha uma anônima, que então recebe o e-mail
       const c = await client();
-      const { error } = await c.auth.updateUser({ email });
+      const { error } = await c.auth.updateUser({ email }, { emailRedirectTo: returnUrl() });
       if (error) fail(error);
     },
 
     async requestSignIn(email) {
       const c = await client();
-      const { error } = await c.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
-      if (error) fail(error);
-    },
-
-    async verifyCode(email, code, kind) {
-      const c = await client();
-      const { error } = await c.auth.verifyOtp({ email, token: code, type: kind === 'link' ? 'email_change' : 'email' });
+      const { error } = await c.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: returnUrl() } });
       if (error) fail(error);
     },
 

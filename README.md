@@ -175,9 +175,9 @@ Sem configuração, o app é 100% local e a tela "Grupo online" só explica isso
 
 ### Proteger a conta com e-mail (opcional)
 
-Por padrão a conta online é anônima e vive só neste aparelho. Na tela **Grupo online** há o cartão **Proteger minha conta**: você informa um e-mail, recebe um código de números e confirma. A conta anônima atual é a que ganha o e-mail, então as partidas já registradas continuam suas. Em outro aparelho (ou depois de limpar o navegador), use **Entrar com e-mail** e depois entre no grupo pelo código.
+Por padrão a conta online é anônima e vive só neste aparelho. Na tela **Grupo online** há o cartão **Proteger minha conta**: você informa um e-mail, recebe um link e toca nele. O app abre e conclui sozinho. A conta anônima atual é a que ganha o e-mail, então as partidas já registradas continuam suas. Em outro aparelho (ou depois de limpar o navegador), use **Já tenho conta: entrar com e-mail** e depois entre no grupo pelo código.
 
-Para o código chegar por e-mail, no Supabase (**Authentication → Email Templates**) inclua `{{ .Token }}` nos modelos **Change Email Address** e **Magic Link**, por exemplo: `Seu código: {{ .Token }}`. Sem isso o e-mail traz só um link, que não funciona no app.
+Configuração no Supabase (**Authentication → URL Configuration**): defina a **Site URL** com o endereço onde o app está publicado e inclua esse endereço, com `/**` no fim, em **Redirect URLs**. Para testar localmente, `http://localhost:5173/**`. Sem isso o link do e-mail leva para o lugar errado.
 
 ### Como funciona
 
