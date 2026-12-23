@@ -78,6 +78,12 @@ export function App() {
 
   useEffect(() => initUpdater(() => setUpdateWaiting(true)), []);
 
+  // chegou algo do grupo: atualiza as sugestões de nomes
+  useEffect(() => {
+    if (sync.version === 0) return;
+    repo.listPlayers().then(setPlayers).catch(() => undefined);
+  }, [sync.version]);
+
   useEffect(() => {
     const on = () => setOnline(true);
     const off = () => setOnline(false);

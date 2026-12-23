@@ -67,7 +67,7 @@ export interface Remote extends Partial<AuthRemote> {
    * Avisa em tempo real que algo mudou no grupo (só um "toque na campainha": quem ouve
    * faz a consulta incremental). Devolve a função que encerra a conexão.
    */
-  subscribe?(groupId: string, onChange: () => void): () => void;
+  subscribe?(groupId: string, onChange: () => void, onStatus?: (live: boolean) => void): () => void;
 }
 
 export interface SyncResult {

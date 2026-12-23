@@ -203,7 +203,7 @@ export function createSupabaseRemote(): Remote {
       return { ...shape(groupId, players, rows), deletedIds: gone.map((g) => g.match_id), cursor: latest(stamps) };
     },
 
-    subscribe(groupId, onChange) {
+    subscribe(groupId, onChange, onStatus) {
       let closed = false;
       let channel: RealtimeChannel | null = null;
       void client()
@@ -216,9 +216,12 @@ export function createSupabaseRemote(): Remote {
             .on('postgres_changes', watch('matches'), () => onChange())
             .on('postgres_changes', watch('match_deletions'), () => onChange())
             .on('postgres_changes', watch('players'), () => onChange())
-            .subscribe();
+            .subscribe((status) => {
+              // só conta como "ligado" quando o servidor confirmou a inscrição; erro, tempo esgotado ou queda = desligado
+              if (!closed) onStatus?.(status === 'SUBSCRIBED');
+            });
         })
-        .catch(() => undefined);
+        .catch(() => onStatus?.(false));
       return () => {
         closed = true;
         const ch = channel;

@@ -73,6 +73,13 @@ export function Group({ sync, onBack }: Props) {
             <p className="legend">
               {sync.lastSync ? `Última sincronização: ${formatDateTime(sync.lastSync)}` : 'Ainda não sincronizou.'}
             </p>
+            <p className="legend">
+              {sync.live
+                ? 'Atualização em tempo real: ligada.'
+                : sync.view.online
+                  ? 'Atualização em tempo real: conectando… Enquanto isso o app confere a cada 15 s.'
+                  : 'Sem internet: o app sincroniza quando ela voltar.'}
+            </p>
             {sync.error && <p className="error">{sync.error}</p>}
             <button className="btn btn-primary btn-wide" disabled={sync.view.syncing} onClick={() => void sync.run()}>
               Sincronizar

@@ -24,6 +24,9 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
   const [version, setVersion] = useState(0);
   const running = useRef(false);
   const again = useRef(false);
+  /** O aviso em tempo real está conectado e confirmado pelo servidor. */
+  const [live, setLive] = useState(false);
+  const lastRunAt = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -45,6 +48,7 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
       return;
     }
     running.current = true;
+    lastRunAt.current = Date.now();
     setSyncing(true);
     try {
       for (let i = 0; i < 3; i++) {
@@ -178,24 +182,36 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
       window.clearTimeout(bellTimer);
       bellTimer = window.setTimeout(() => void run(), 800);
     };
+    let isLive = false;
+    const onStatus = (ok: boolean) => {
+      isLive = ok;
+      setLive(ok);
+      if (ok) void run(); // acabou de conectar: pega o que passou enquanto não estava ouvindo
+    };
     const listen = () => {
-      if (!unsubscribe && remote.subscribe && navigator.onLine) unsubscribe = remote.subscribe(groupId, bell);
+      if (!unsubscribe && remote.subscribe && navigator.onLine) unsubscribe = remote.subscribe(groupId, bell, onStatus);
     };
     const unlisten = () => {
       unsubscribe?.();
       unsubscribe = null;
+      isLive = false;
+      setLive(false);
     };
     const wake = () => {
       if (!visible()) return unlisten();
       listen();
       if (navigator.onLine) void run(); // pega o que aconteceu enquanto estava fora
     };
+    // com o aviso ligado, uma conferência a cada 2 min; sem ele (queda, iPhone suspendendo a conexão etc.)
+    // a cada 15 s: a consulta incremental é pequena e o app nunca fica "surdo"
     const safety = () => {
-      if (visible() && navigator.onLine) void run();
+      if (!visible() || !navigator.onLine) return;
+      const quiet = Date.now() - lastRunAt.current;
+      if (!isLive || quiet >= 120_000) void run();
     };
 
     wake();
-    const id = window.setInterval(safety, remote.subscribe ? 120_000 : 30_000);
+    const id = window.setInterval(safety, 15_000);
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
@@ -314,6 +330,7 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     lastSync,
     error,
     view,
+    live,
     version,
     refresh,
     run,
