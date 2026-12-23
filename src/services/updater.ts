@@ -18,12 +18,15 @@ export function initUpdater(onWaiting: () => void): void {
           last = Date.now();
           reg.update().catch(() => undefined);
         };
-        // de hora em hora enquanto o app está ativo
-        setInterval(check, 60 * 60 * 1000);
+        // a cada 1 min com o app na tela (iPhone e PC ficam abertos por horas): é só uma conferência
+        // do arquivo do service worker, que quase sempre responde "sem mudança" (poucos bytes)
+        setInterval(() => {
+          if (document.visibilityState === 'visible') check();
+        }, 60 * 1000);
         // celular: o app fica "congelado" em segundo plano e o relógio não corre. Ao voltar para ele
-        // (ou quando a internet volta) procura na hora, no máximo a cada 2 min.
+        // (ou quando a internet volta) procura na hora, no máximo a cada 20 s.
         const soon = () => {
-          if (document.visibilityState === 'visible' && Date.now() - last > 2 * 60 * 1000) check();
+          if (document.visibilityState === 'visible' && Date.now() - last > 20 * 1000) check();
         };
         document.addEventListener('visibilitychange', soon);
         window.addEventListener('focus', soon);
