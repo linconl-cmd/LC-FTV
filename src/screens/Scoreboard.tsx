@@ -77,6 +77,12 @@ export function Scoreboard({ match, suggestions, onChange, onEnd, onHome, canoni
     }
   }
 
+  /** Atalho da barra: liga ou silencia a voz na hora (e corta a fala em andamento). */
+  function toggleVoice() {
+    if (voiceOn) stopSpeaking();
+    onChange(setSpeak(match, !voiceOn));
+  }
+
   function undo() {
     stopSpeaking();
     onChange(undoPoint(match));
@@ -107,6 +113,14 @@ export function Scoreboard({ match, suggestions, onChange, onEnd, onHome, canoni
         </button>
         <button className="btn btn-tool" onClick={() => onChange(toggleManualSwap(match))}>
           Inverter lados
+        </button>
+        <button
+          className={`btn btn-tool${voiceOn ? '' : ' voice-off'}`}
+          onClick={toggleVoice}
+          aria-pressed={!voiceOn}
+          aria-label={voiceOn ? 'Silenciar a voz' : 'Ligar a voz'}
+        >
+          {voiceOn ? '🔊 Voz' : '🔇 Mudo'}
         </button>
         <button className="btn btn-tool" onClick={() => setPanel('menu')} aria-label="Abrir menu">
           ☰ Menu
@@ -142,10 +156,7 @@ export function Scoreboard({ match, suggestions, onChange, onEnd, onHome, canoni
             </button>
             <button
               className="btn"
-              onClick={() => {
-                if (voiceOn) stopSpeaking();
-                onChange(setSpeak(match, !voiceOn));
-              }}
+              onClick={toggleVoice}
             >
               Voz: {voiceOn ? 'ligada (desligar)' : 'desligada (ligar)'}
             </button>
