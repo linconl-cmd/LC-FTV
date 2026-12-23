@@ -56,8 +56,18 @@ export interface Remote extends Partial<AuthRemote> {
   /** Grava pelo UUID da partida: reenviar não duplica. */
   upsertMatch(groupId: string, record: MatchRecord): Promise<void>;
   deleteMatch(id: string): Promise<void>;
-  /** Jogadores e partidas do grupo, já validados. */
-  pull(groupId: string): Promise<{ players: RemotePlayer[]; matches: MatchRecord[] }>;
+  /**
+   * Jogadores e partidas do grupo, já validados (consulta completa).
+   * `cursor` é o maior carimbo de tempo visto; ausente se o servidor ainda não tem a migração 0002.
+   */
+  pull(groupId: string): Promise<{ players: RemotePlayer[]; matches: MatchRecord[]; cursor?: number | null }>;
+  /** Só o que mudou depois de `since` (ms), mais os IDs de partidas excluídas. */
+  pullSince?(groupId: string, since: number): Promise<{ players: RemotePlayer[]; matches: MatchRecord[]; deletedIds: string[]; cursor: number | null }>;
+  /**
+   * Avisa em tempo real que algo mudou no grupo (só um "toque na campainha": quem ouve
+   * faz a consulta incremental). Devolve a função que encerra a conexão.
+   */
+  subscribe?(groupId: string, onChange: () => void): () => void;
 }
 
 export interface SyncResult {

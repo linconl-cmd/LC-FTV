@@ -23,6 +23,7 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
   /** Sobe quando a sincronização muda os dados locais, para as telas recarregarem. */
   const [version, setVersion] = useState(0);
   const running = useRef(false);
+  const again = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -37,16 +38,25 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
   }, [repo]);
 
   const run = useCallback(async () => {
-    if (!remote || running.current) return;
+    if (!remote) return;
+    // pedido durante uma rodada: não se perde, roda mais uma vez logo depois
+    if (running.current) {
+      again.current = true;
+      return;
+    }
     running.current = true;
     setSyncing(true);
     try {
-      const r = await runSync(repo, remote);
-      if (r.skipped) return;
-      if (r.authRequired) setSessionLost(true);
-      setFailed(!r.ok); // offline de verdade o indicador mostra "Offline"; servidor fora do ar aparece como erro
-      setError(r.ok ? null : r.network ? 'Sem conexão com o servidor. Os envios continuam na fila e serão tentados de novo.' : (r.error ?? null));
-      if (r.sent + r.pulled + r.removed > 0) setVersion((v) => v + 1);
+      for (let i = 0; i < 3; i++) {
+        again.current = false;
+        const r = await runSync(repo, remote);
+        if (r.skipped) return;
+        if (r.authRequired) setSessionLost(true);
+        setFailed(!r.ok); // offline de verdade o indicador mostra "Offline"; servidor fora do ar aparece como erro
+        setError(r.ok ? null : r.network ? 'Sem conexão com o servidor. Os envios continuam na fila e serão tentados de novo.' : (r.error ?? null));
+        if (r.sent + r.pulled + r.removed > 0) setVersion((v) => v + 1);
+        if (!again.current || !r.ok) return; // falhou: quem tenta de novo é a agenda, não um laço
+      }
     } finally {
       running.current = false;
       setSyncing(false);
@@ -150,22 +160,56 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
 
   const login = needsLogin({ configured: remote !== null, loaded: accountLoaded, account, sessionLost });
 
-  // automático: com o app aberto, tenta de novo a cada 30 s e ao voltar para o app.
-  // Cobre a internet que volta sem o aviso "online" e traz o que outros celulares registraram.
+  // Automático e econômico:
+  //  - tela visível e online: o servidor avisa em tempo real quando alguém registra algo e o app só então consulta
+  //    (consulta incremental, quase vazia); sem polling de 15 s;
+  //  - rede de segurança: uma consulta a cada 2 min (30 s se o aviso em tempo real não existir);
+  //  - tela apagada ou app em segundo plano: conexão encerrada e nenhuma consulta (zero bateria e zero banco);
+  //  - ao voltar para o app ou à internet: consulta na hora.
+  const groupId = group?.id ?? null;
   useEffect(() => {
-    if (!enabled || !remote || login) return;
-    const tick = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) void run();
+    if (!enabled || !remote || login || !groupId) return;
+    const visible = () => document.visibilityState === 'visible';
+    let unsubscribe: (() => void) | null = null;
+    let bellTimer: number | undefined;
+
+    // várias mudanças seguidas (ex.: duas partidas enviadas juntas) viram uma consulta só
+    const bell = () => {
+      window.clearTimeout(bellTimer);
+      bellTimer = window.setTimeout(() => void run(), 800);
     };
-    const id = window.setInterval(tick, 30_000);
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('focus', tick);
+    const listen = () => {
+      if (!unsubscribe && remote.subscribe && navigator.onLine) unsubscribe = remote.subscribe(groupId, bell);
+    };
+    const unlisten = () => {
+      unsubscribe?.();
+      unsubscribe = null;
+    };
+    const wake = () => {
+      if (!visible()) return unlisten();
+      listen();
+      if (navigator.onLine) void run(); // pega o que aconteceu enquanto estava fora
+    };
+    const safety = () => {
+      if (visible() && navigator.onLine) void run();
+    };
+
+    wake();
+    const id = window.setInterval(safety, remote.subscribe ? 120_000 : 30_000);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('online', wake);
+    window.addEventListener('offline', unlisten);
     return () => {
       window.clearInterval(id);
-      document.removeEventListener('visibilitychange', tick);
-      window.removeEventListener('focus', tick);
+      window.clearTimeout(bellTimer);
+      unlisten();
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('focus', wake);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('offline', unlisten);
     };
-  }, [enabled, remote, login, run]);
+  }, [enabled, remote, login, groupId, run]);
 
   /** Depois de entrar: guarda a conta, troca de dono se preciso e recupera o grupo. */
   const adopt = useCallback(

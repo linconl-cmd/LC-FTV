@@ -18,6 +18,13 @@ function fakeServer() {
     offline: false,
     failNext: 0,
     rejectUpsert: false,
+    /** Relógio do servidor (ms): cada gravação avança 60 s, bem mais que a folga de 10 s da consulta. */
+    clock: 1_000_000,
+    updated: new Map<string, number>(),
+    deletions: new Map<string, number>(),
+    fullPulls: 0,
+    deltaPulls: 0,
+    deltaError: false,
   };
   const guard = () => {
     if (state.offline) throw new TypeError('Failed to fetch');
@@ -27,7 +34,7 @@ function fakeServer() {
     }
   };
   const group: GroupInfo = { id: 'g1', code: 'ABCDEFGH', name: 'Racha' };
-  const remoteFor = (userId: string): Remote => ({
+  const remoteFor = (userId: string, incremental = false): Remote => ({
     async ensureSession() {
       guard();
       return userId;
@@ -44,28 +51,54 @@ function fakeServer() {
       guard();
       const existing = state.players.get(p.nameKey);
       if (existing) return existing.id;
-      state.players.set(p.nameKey, { id: p.id, name: p.name, nameKey: p.nameKey, createdAt: 1, key: p.nameKey });
+      state.clock += 60_000;
+      state.players.set(p.nameKey, { id: p.id, name: p.name, nameKey: p.nameKey, createdAt: state.clock, key: p.nameKey });
       return p.id;
     },
     async upsertMatch(_g, record) {
       guard();
       if (state.rejectUpsert) throw new Error('new row violates row-level security policy');
       state.upserts++;
+      state.clock += 60_000;
+      state.updated.set(record.id, state.clock);
       const cur = state.matches.get(record.id);
       state.matches.set(record.id, { record: { ...record, groupId: undefined, createdBy: undefined }, createdBy: cur?.createdBy ?? userId });
     },
     async deleteMatch(id) {
       guard();
       const cur = state.matches.get(id);
-      if (cur && cur.createdBy === userId) state.matches.delete(id); // RLS: só quem registrou
+      if (cur && cur.createdBy === userId) {
+        state.matches.delete(id); // RLS: só quem registrou
+        state.clock += 60_000;
+        state.deletions.set(id, state.clock); // o gatilho do banco registra a exclusão
+      }
     },
     async pull() {
       guard();
+      state.fullPulls++;
+      const stamps = [...state.players.values()].map((p) => p.createdAt).concat([...state.updated.values()]);
       return {
         players: [...state.players.values()].map(({ key: _k, ...p }) => p),
         matches: [...state.matches.entries()].map(([id, v]) => ({ ...v.record, id, createdBy: v.createdBy })),
+        ...(incremental ? { cursor: stamps.length ? Math.max(...stamps) : null } : {}),
       };
     },
+    ...(incremental
+      ? {
+          async pullSince(_g: string, since: number) {
+            guard();
+            if (state.deltaError) throw new Error('column matches.updated_at does not exist');
+            state.deltaPulls++;
+            const players = [...state.players.values()].filter((p) => p.createdAt > since).map(({ key: _k, ...p }) => p);
+            const matches = [...state.matches.entries()]
+              .filter(([id]) => (state.updated.get(id) ?? 0) > since)
+              .map(([id, v]) => ({ ...v.record, id, createdBy: v.createdBy }));
+            const deletedIds = [...state.deletions.entries()].filter(([, t]) => t > since).map(([id]) => id);
+            const stamps = [...players.map((p) => p.createdAt), ...matches.map((m) => state.updated.get(m.id) ?? 0), ...state.deletions.values()].filter((t) => t > since);
+            return { players, matches, deletedIds, cursor: stamps.length ? Math.max(...stamps) : null };
+          },
+        }
+      : {}),
   });
   return { state, group, remoteFor };
 }
@@ -310,5 +343,108 @@ describe('sincronização', () => {
     expect(await repo.getGroup()).toBeNull();
     expect(await repo.countOutbox()).toBe(0);
     expect((await repo.getMatch('m1'))?.groupId).toBeNull();
+  });
+});
+
+describe('sincronização incremental', () => {
+  const day = 24 * 60 * 60 * 1000;
+
+  /** A pessoa u1 registra uma partida e u2 (outro aparelho) já fez a primeira consulta completa. */
+  async function twoDevices() {
+    const s = fakeServer();
+    const a = newRepo();
+    const b = newRepo();
+    await joined(a, s);
+    await joined(b, s);
+    await addMatch(a, 'm1', ['Ana', 'Bia', 'Caio', 'Davi'], s.group.id);
+    await runSync(a, s.remoteFor('u1', true));
+    await runSync(b, s.remoteFor('u2', true)); // 1ª vez: completa
+    return { s, a, b };
+  }
+
+  it('a primeira consulta é completa; as seguintes só pedem o que mudou', async () => {
+    const { s, b } = await twoDevices();
+    expect(s.state.fullPulls).toBeGreaterThanOrEqual(1);
+    const full = s.state.fullPulls;
+    const r = await runSync(b, s.remoteFor('u2', true));
+    expect(r).toMatchObject({ ok: true, pulled: 0, removed: 0 });
+    expect(s.state.fullPulls).toBe(full); // não baixou tudo de novo
+    expect(s.state.deltaPulls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('traz a partida nova de outro aparelho sem baixar a lista inteira', async () => {
+    const { s, a, b } = await twoDevices();
+    const full = s.state.fullPulls;
+    await addMatch(a, 'm2', ['Ana', 'Bia', 'Eva', 'Fabio'], s.group.id);
+    await runSync(a, s.remoteFor('u1', true));
+    const r = await runSync(b, s.remoteFor('u2', true));
+    expect(r.pulled).toBe(1);
+    expect((await b.listMatches()).map((m) => m.id).sort()).toEqual(['m1', 'm2']);
+    expect(s.state.fullPulls).toBe(full);
+  });
+
+  it('a exclusão feita por quem registrou chega pela consulta incremental', async () => {
+    const { s, a, b } = await twoDevices();
+    await a.deleteMatch('m1');
+    await runSync(a, s.remoteFor('u1', true));
+    const full = s.state.fullPulls;
+    const r = await runSync(b, s.remoteFor('u2', true));
+    expect(r.removed).toBe(1);
+    expect(await b.getMatch('m1')).toBeUndefined();
+    expect(s.state.fullPulls).toBe(full);
+  });
+
+  it('o que está na fila deste aparelho vale mais que a cópia do servidor', async () => {
+    const { s, a, b } = await twoDevices();
+    await a.deleteMatch('m1'); // u1 exclui e envia
+    await runSync(a, s.remoteFor('u1', true));
+    // u2 mexe na mesma partida localmente (fica na fila) antes de sincronizar
+    await b.saveMatch((await b.getMatch('m1')) as MatchRecord, []);
+    expect(await b.countOutbox()).toBe(1);
+    s.state.rejectUpsert = true; // no servidor real, u2 não pode alterar a partida de u1: o envio fica na fila
+    await runSync(b, s.remoteFor('u2', true));
+    expect(await b.countOutbox()).toBe(1);
+    expect(await b.getMatch('m1')).toBeDefined(); // não apagou algo ainda pendente de envio
+  });
+
+  it('servidor sem a migração: volta para a consulta completa e continua funcionando', async () => {
+    const { s, a, b } = await twoDevices();
+    s.state.deltaError = true;
+    await addMatch(a, 'm2', ['Ana', 'Bia', 'Eva', 'Fabio'], s.group.id);
+    await runSync(a, s.remoteFor('u1', true));
+    const full = s.state.fullPulls;
+    const r = await runSync(b, s.remoteFor('u2', true));
+    expect(r).toMatchObject({ ok: true, pulled: 1 });
+    expect(s.state.fullPulls).toBe(full + 1);
+  });
+
+  it('sem internet na consulta incremental não vira consulta completa nem perde a marca', async () => {
+    const { s, b } = await twoDevices();
+    const full = s.state.fullPulls;
+    s.state.offline = true;
+    const r = await runSync(b, s.remoteFor('u2', true));
+    expect(r).toMatchObject({ ok: false, network: true });
+    s.state.offline = false;
+    await runSync(b, s.remoteFor('u2', true));
+    expect(s.state.fullPulls).toBe(full);
+  });
+
+  it('a cada 24 h faz uma consulta completa de conferência (pega exclusões perdidas)', async () => {
+    const { s, a, b } = await twoDevices();
+    const full = s.state.fullPulls;
+    await a.deleteMatch('m1');
+    await runSync(a, s.remoteFor('u1', true));
+    s.state.deletions.clear(); // simula uma exclusão que o aviso/registro perdeu
+    const later = () => Date.now() + 2 * day;
+    const r = await runSync(b, s.remoteFor('u2', true), later);
+    expect(s.state.fullPulls).toBe(full + 1);
+    expect(r.removed).toBe(1); // a completa percebe que sumiu do servidor
+  });
+
+  it('sair do grupo apaga a marca (outro grupo começa com consulta completa)', async () => {
+    const { s, b } = await twoDevices();
+    expect(await b.getPullState(s.group.id)).not.toBeNull();
+    await b.leaveGroup();
+    expect(await b.getPullState(s.group.id)).toBeNull();
   });
 });

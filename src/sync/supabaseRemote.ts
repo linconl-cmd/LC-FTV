@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeRecord, type MatchRecord } from '../domain/record';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './config';
 import { AuthRequiredError, type AccountInfo, type GroupInfo, type Remote, type RemotePlayer } from './types';
@@ -166,25 +166,91 @@ export function createSupabaseRemote(): Remote {
 
     async pull(groupId) {
       const c = await client();
-      const players = await pullAll<{ id: string; name: string; name_key: string; created_at: string }>((from, to) =>
-        c.from('players').select('id, name, name_key, created_at').eq('group_id', groupId).order('created_at').range(from, to),
+      const players = await pullAll<PlayerRow>((from, to) =>
+        c.from('players').select('id, name, name_key, created_at').eq('group_id', groupId).order('created_at').order('id').range(from, to),
       );
-      const rows = await pullAll<{ id: string; created_by: string; data: unknown }>((from, to) =>
-        c.from('matches').select('id, created_by, data').eq('group_id', groupId).order('ended_at', { ascending: false }).range(from, to),
-      );
-
-      const matches: MatchRecord[] = [];
-      for (const row of rows) {
-        const rec = sanitizeRecord(row.data);
-        if (rec) matches.push({ ...rec, id: row.id, groupId, createdBy: row.created_by });
+      let rows: MatchRow[];
+      let hasStamp = true;
+      try {
+        rows = await pullAll<MatchRow>((from, to) =>
+          c.from('matches').select('id, created_by, data, updated_at').eq('group_id', groupId).order('ended_at', { ascending: false }).order('id').range(from, to),
+        );
+      } catch (e) {
+        if (!/updated_at/i.test(e instanceof Error ? e.message : '')) throw e;
+        // servidor ainda sem a migração 0002: funciona como antes, sem a marca de tempo
+        hasStamp = false;
+        rows = await pullAll<MatchRow>((from, to) =>
+          c.from('matches').select('id, created_by, data').eq('group_id', groupId).order('ended_at', { ascending: false }).order('id').range(from, to),
+        );
       }
-      const out: RemotePlayer[] = players.map((p) => ({
-        id: p.id,
-        name: p.name,
-        nameKey: p.name_key,
-        createdAt: Date.parse(p.created_at) || Date.now(),
-      }));
-      return { players: out, matches };
+      const stamps = [...players.map((p) => p.created_at), ...(hasStamp ? rows.map((r) => r.updated_at) : [])];
+      return { ...shape(groupId, players, rows), cursor: hasStamp ? latest(stamps) : undefined };
     },
+
+    async pullSince(groupId, since) {
+      const c = await client();
+      const iso = new Date(since).toISOString();
+      const players = await pullAll<PlayerRow>((from, to) =>
+        c.from('players').select('id, name, name_key, created_at').eq('group_id', groupId).gt('created_at', iso).order('created_at').order('id').range(from, to),
+      );
+      const rows = await pullAll<MatchRow>((from, to) =>
+        c.from('matches').select('id, created_by, data, updated_at').eq('group_id', groupId).gt('updated_at', iso).order('updated_at').order('id').range(from, to),
+      );
+      const gone = await pullAll<{ match_id: string; deleted_at: string }>((from, to) =>
+        c.from('match_deletions').select('match_id, deleted_at').eq('group_id', groupId).gt('deleted_at', iso).order('deleted_at').order('match_id').range(from, to),
+      );
+      const stamps = [...players.map((p) => p.created_at), ...rows.map((r) => r.updated_at), ...gone.map((g) => g.deleted_at)];
+      return { ...shape(groupId, players, rows), deletedIds: gone.map((g) => g.match_id), cursor: latest(stamps) };
+    },
+
+    subscribe(groupId, onChange) {
+      let closed = false;
+      let channel: RealtimeChannel | null = null;
+      void client()
+        .then((c) => {
+          if (closed) return;
+          const watch = (table: string) => ({ event: '*' as const, schema: 'public', table, filter: `group_id=eq.${groupId}` });
+          // só avisa; quem ouve decide consultar (e a consulta incremental é quase de graça)
+          channel = c
+            .channel(`grupo-${groupId}`)
+            .on('postgres_changes', watch('matches'), () => onChange())
+            .on('postgres_changes', watch('match_deletions'), () => onChange())
+            .on('postgres_changes', watch('players'), () => onChange())
+            .subscribe();
+        })
+        .catch(() => undefined);
+      return () => {
+        closed = true;
+        const ch = channel;
+        channel = null;
+        if (ch) void client().then((c) => c.removeChannel(ch)).catch(() => undefined);
+      };
+    },
+  };
+}
+
+type PlayerRow = { id: string; name: string; name_key: string; created_at: string };
+type MatchRow = { id: string; created_by: string; data: unknown; updated_at?: string };
+
+/** Maior carimbo de tempo (ms) de uma lista de datas do servidor; null se a lista é vazia. */
+function latest(stamps: Array<string | undefined>): number | null {
+  let max: number | null = null;
+  for (const s of stamps) {
+    const t = s ? Date.parse(s) : NaN;
+    if (Number.isFinite(t) && (max === null || t > max)) max = t;
+  }
+  return max;
+}
+
+/** Converte as linhas do servidor, descartando partidas que não passam na validação. */
+function shape(groupId: string, players: PlayerRow[], rows: MatchRow[]): { players: RemotePlayer[]; matches: MatchRecord[] } {
+  const matches: MatchRecord[] = [];
+  for (const row of rows) {
+    const rec = sanitizeRecord(row.data);
+    if (rec) matches.push({ ...rec, id: row.id, groupId, createdBy: row.created_by });
+  }
+  return {
+    players: players.map((p) => ({ id: p.id, name: p.name, nameKey: p.name_key, createdAt: Date.parse(p.created_at) || Date.now() })),
+    matches,
   };
 }

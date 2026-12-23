@@ -1,6 +1,12 @@
 import type { Repo } from '../storage/repo';
 import type { Player } from '../domain/players';
-import { AuthRequiredError, type Remote, type SyncResult } from './types';
+import type { MatchRecord } from '../domain/record';
+import { AuthRequiredError, type Remote, type RemotePlayer, type SyncResult } from './types';
+
+/** A cada quanto tempo se baixa a lista completa (rede de segurança contra qualquer falha de aviso). */
+const FULL_EVERY_MS = 24 * 60 * 60 * 1000;
+/** Folga ao pedir "o que mudou": cobre gravações que terminaram um pouco depois (reenviar é seguro, é pelo UUID). */
+const OVERLAP_MS = 10_000;
 
 /** Falha por falta de conexão (não é erro do servidor). */
 export function isNetworkError(e: unknown): boolean {
@@ -53,8 +59,20 @@ export async function runSync(repo: Repo, remote: Remote, now: () => number = Da
       }
     }
 
-    // 4. baixar o grupo
-    const remoteData = await remote.pull(group.id);
+    // 4. baixar o grupo: normalmente só o que mudou desde a última vez; a cada 24 h (ou sem marca) a lista completa
+    const state = await repo.getPullState(group.id);
+    let remoteData: { players: RemotePlayer[]; matches: MatchRecord[]; cursor?: number | null; deletedIds?: string[] } | null = null;
+    let full = true;
+    if (remote.pullSince && state && now() - state.fullAt < FULL_EVERY_MS) {
+      try {
+        remoteData = await remote.pullSince(group.id, state.cursor - OVERLAP_MS);
+        full = false;
+      } catch (e) {
+        if (isNetworkError(e) || e instanceof AuthRequiredError) throw e;
+        // servidor sem a migração (ou erro pontual): cai para a consulta completa abaixo
+      }
+    }
+    if (!remoteData) remoteData = await remote.pull(group.id);
     const pending = new Set((await repo.listOutbox()).map((o) => o.matchId));
 
     const localPlayers = new Set((await repo.listPlayers()).map((p) => p.id));
@@ -67,14 +85,24 @@ export async function runSync(repo: Repo, remote: Remote, now: () => number = Da
     const localIds = new Set(localMatches.map((m) => m.id));
     // o que ainda está na fila (enviar ou excluir) vale mais que a cópia do servidor
     const incoming = remoteData.matches.filter((m) => !pending.has(m.id)).map((m) => ({ ...m, groupId: group.id }));
-    await repo.putMatches(incoming);
+    if (incoming.length > 0) await repo.putMatches(incoming);
     result.pulled = incoming.filter((m) => !localIds.has(m.id)).length;
 
-    // partidas já enviadas que sumiram do servidor foram excluídas por quem as registrou
-    const remoteIds = new Set(remoteData.matches.map((m) => m.id));
-    const gone = localMatches.filter((m) => m.groupId === group.id && !pending.has(m.id) && !remoteIds.has(m.id)).map((m) => m.id);
-    await repo.deleteLocalMatches(gone);
+    let gone: string[];
+    if (full) {
+      // partidas já enviadas que sumiram do servidor foram excluídas por quem as registrou
+      const remoteIds = new Set(remoteData.matches.map((m) => m.id));
+      gone = localMatches.filter((m) => m.groupId === group.id && !pending.has(m.id) && !remoteIds.has(m.id)).map((m) => m.id);
+    } else {
+      // consulta incremental: o servidor lista as exclusões
+      gone = (remoteData.deletedIds ?? []).filter((id) => !pending.has(id) && localMatches.some((m) => m.id === id && m.groupId === group.id));
+    }
+    if (gone.length > 0) await repo.deleteLocalMatches(gone);
     result.removed = gone.length;
+
+    // guarda até onde já baixamos (a marca só avança; a completa renova o prazo de 24 h)
+    const cursor = Math.max(state?.cursor ?? 0, remoteData.cursor ?? 0);
+    if (cursor > 0) await repo.setPullState({ groupId: group.id, cursor, fullAt: full ? now() : (state?.fullAt ?? now()) });
 
     if (result.failed === 0) await repo.setLastSync(now());
     result.ok = result.failed === 0;

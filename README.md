@@ -160,7 +160,7 @@ Sem configuração, o app é 100% local e a tela "Grupo online" só explica isso
 
 1. Crie um projeto no Supabase.
 2. Em **Authentication › Providers**, deixe o provedor **Email** ligado (e-mail e senha). Não precisa de login anônimo.
-3. Em **SQL Editor**, rode o conteúdo de [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
+3. Em **SQL Editor**, rode, nesta ordem, [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) e [`0002_sync_incremental.sql`](supabase/migrations/0002_sync_incremental.sql) (a segunda liga a sincronização incremental e o aviso em tempo real).
 4. Em **Project Settings › API**, copie a **URL** e a chave **anon / publishable**.
 5. Copie `.env.example` para `.env.local` e preencha:
 
@@ -189,6 +189,7 @@ Configuração no Supabase (**Authentication → URL Configuration**): defina a 
 
 - Uma pessoa **cria o grupo** e passa o **código** (8 caracteres, ex.: `ABCD-EFGH`) para as outras, que escolhem **Entrar com código**.
 - Tudo é **salvo primeiro no aparelho** e colocado numa fila de envio. O envio acontece ao abrir o app, quando a conexão volta e no botão **Sincronizar**.
+- **Sincronização automática e econômica:** com a tela ligada e online, o servidor avisa em tempo real (Supabase Realtime) quando alguém registra ou exclui uma partida, e o app faz uma consulta **incremental** (só o que mudou desde a última vez, por carimbo de tempo do servidor). Uma consulta completa de conferência roda a cada 24 h, e há uma consulta de segurança a cada 2 min. Com a tela apagada ou o app em segundo plano, a conexão é encerrada e nada é consultado; ao voltar, o app sincroniza na hora. Sem a migração 0002 o app continua funcionando, com consulta completa a cada 30 s.
 - Cada partida tem um UUID, então reenviar não duplica.
 - O indicador mostra **Offline**, **Pendente: X partidas** ou **Sincronizado**.
 - Se dois aparelhos cadastraram o mesmo nome de jogador, o servidor mantém um só e o app adota o ID oficial.

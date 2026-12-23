@@ -24,6 +24,16 @@ const GROUP = 'group';
 const USER = 'userId';
 const ACCOUNT = 'account';
 const LAST_SYNC = 'lastSync';
+const PULL_STATE = 'pullState';
+
+/** Até onde já baixamos do grupo: a próxima consulta pede só o que mudou depois disso. */
+export interface PullState {
+  groupId: string;
+  /** Maior carimbo de tempo do servidor já visto (ms). */
+  cursor: number;
+  /** Quando foi a última consulta completa (confere também as exclusões). */
+  fullAt: number;
+}
 
 export function createRepo(dbName = 'lc-ftv') {
   let dbPromise: Promise<IDBPDatabase<Schema>> | null = null;
@@ -168,6 +178,7 @@ export function createRepo(dbName = 'lc-ftv') {
       const tx = (await db()).transaction(['kv', 'outbox', 'matches', 'players'], 'readwrite');
       await tx.objectStore('kv').delete(GROUP);
       await tx.objectStore('kv').delete(LAST_SYNC);
+      await tx.objectStore('kv').delete(PULL_STATE);
       await tx.objectStore('outbox').clear();
       for (const r of await tx.objectStore('matches').getAll()) {
         await tx.objectStore('matches').put({ ...r, groupId: null, createdBy: null });
@@ -224,6 +235,16 @@ export function createRepo(dbName = 'lc-ftv') {
     },
     async setLastSync(ts: number): Promise<void> {
       await (await db()).put('kv', ts, LAST_SYNC);
+    },
+    /** Marca da última consulta ao servidor (só para o grupo atual). */
+    async getPullState(groupId: string): Promise<PullState | null> {
+      const v = (await (await db()).get('kv', PULL_STATE)) as Partial<PullState> | undefined;
+      return v && v.groupId === groupId && typeof v.cursor === 'number' && typeof v.fullAt === 'number'
+        ? { groupId, cursor: v.cursor, fullAt: v.fullAt }
+        : null;
+    },
+    async setPullState(s: PullState): Promise<void> {
+      await (await db()).put('kv', s, PULL_STATE);
     },
 
     // ---------- fila de envio ----------
