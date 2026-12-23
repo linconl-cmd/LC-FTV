@@ -197,7 +197,7 @@ export function App() {
         repo={repo}
         userId={sync.userId}
         refreshKey={sync.version}
-        onChanged={() => void sync.refresh()}
+        onChanged={() => void sync.refresh().then(() => sync.run())} // exclusão vai ao servidor na hora; sem internet, fica na fila
         onBack={() => setScreen(from)}
       />
     );
