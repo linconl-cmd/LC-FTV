@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FILTER_LABELS, type DateFilter } from '../domain/dateFilters';
 import { formatDateTime } from '../domain/format';
 import { playerReport } from '../domain/playerStats';
 import { WIN_POINTS } from '../domain/standings';
 import type { MatchRecord } from '../domain/record';
+import { sharePng } from '../services/share';
+import { renderPlayerCard } from '../services/shareImage';
 
 interface Props {
   records: readonly MatchRecord[];
@@ -19,7 +21,24 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 /** Desempenho de um jogador: totais, com quem jogou e a lista das partidas dele. */
 export function PlayerDetail({ records, playerId, name, filter, onFilter, onBack }: Props) {
   const now = useMemo(() => Date.now(), [filter, records]);
-  const { summary: s, games, partners } = useMemo(() => playerReport(records, playerId, filter, now), [records, playerId, filter, now]);
+  const report = useMemo(() => playerReport(records, playerId, filter, now), [records, playerId, filter, now]);
+  const { summary: s, games, partners } = report;
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function share() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const blob = await renderPlayerCard({ name, filterLabel: FILTER_LABELS[filter], report, now: Date.now() });
+      const r = await sharePng(blob, `lc-ftv-${playerId}.png`, `LC-FTV · ${name}`);
+      if (r === 'downloaded') setMessage('Imagem baixada.');
+    } catch {
+      setMessage('Não foi possível gerar a imagem.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <main className="page">
@@ -121,6 +140,10 @@ export function PlayerDetail({ records, playerId, name, filter, onFilter, onBack
               </li>
             ))}
           </ul>
+          {message && <p role="status" className="info">{message}</p>}
+          <button className="btn btn-primary btn-wide" disabled={busy} onClick={() => void share()}>
+            Compartilhar desempenho
+          </button>
         </>
       )}
     </main>
