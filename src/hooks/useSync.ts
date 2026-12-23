@@ -150,6 +150,23 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
 
   const login = needsLogin({ configured: remote !== null, loaded: accountLoaded, account, sessionLost });
 
+  // automático: com o app aberto, tenta de novo a cada 30 s e ao voltar para o app.
+  // Cobre a internet que volta sem o aviso "online" e traz o que outros celulares registraram.
+  useEffect(() => {
+    if (!enabled || !remote || login) return;
+    const tick = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) void run();
+    };
+    const id = window.setInterval(tick, 30_000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+    };
+  }, [enabled, remote, login, run]);
+
   /** Depois de entrar: guarda a conta, troca de dono se preciso e recupera o grupo. */
   const adopt = useCallback(
     async (acc: AccountInfo) => {

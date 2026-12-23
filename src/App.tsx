@@ -128,7 +128,7 @@ export function App() {
         changed,
       );
       setPlayers(await repo.listPlayers());
-      void sync.refresh();
+      void sync.refresh().then(() => sync.run()); // envia na hora; sem internet, fica na fila
       return true;
     } catch (e) {
       warn(e);
