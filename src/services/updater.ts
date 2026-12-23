@@ -12,10 +12,23 @@ export function initUpdater(onWaiting: () => void): void {
       onNeedRefresh: onWaiting,
       onRegisteredSW(_url, reg) {
         if (!reg) return;
-        // procura versão nova de hora em hora, só com internet
-        setInterval(() => {
-          if (navigator.onLine) reg.update().catch(() => undefined);
-        }, 60 * 60 * 1000);
+        let last = Date.now();
+        const check = () => {
+          if (!navigator.onLine) return;
+          last = Date.now();
+          reg.update().catch(() => undefined);
+        };
+        // de hora em hora enquanto o app está ativo
+        setInterval(check, 60 * 60 * 1000);
+        // celular: o app fica "congelado" em segundo plano e o relógio não corre. Ao voltar para ele
+        // (ou quando a internet volta) procura na hora, no máximo a cada 2 min.
+        const soon = () => {
+          if (document.visibilityState === 'visible' && Date.now() - last > 2 * 60 * 1000) check();
+        };
+        document.addEventListener('visibilitychange', soon);
+        window.addEventListener('focus', soon);
+        window.addEventListener('online', soon);
+        soon();
       },
     });
   } catch {
