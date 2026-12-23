@@ -221,6 +221,9 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     [guarded, adopt],
   );
 
+  /** Define ou troca a senha de quem já está logado (não depende de e-mail). */
+  const changePassword = useCallback((password: string) => guarded((r) => r.setPassword(password)), [guarded]);
+
   /** Sai da conta neste aparelho. Os dados continuam aqui, mas o que estava na fila de envio é descartado. */
   const signOut = useCallback(async (): Promise<string | null> => {
     try {
@@ -263,6 +266,7 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     signUp,
     resetPassword,
     setNewPassword,
+    changePassword,
     signOut,
   };
 }
