@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeRecord, type MatchRecord } from '../domain/record';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './config';
-import type { GroupInfo, Remote, RemotePlayer } from './types';
+import { AuthRequiredError, type AccountInfo, type GroupInfo, type Remote, type RemotePlayer } from './types';
 
 const PAGE = 500;
 
@@ -10,10 +10,13 @@ export class RemoteError extends Error {}
 
 function friendly(message: string): string {
   if (/invalid_code/i.test(message)) return 'Código de grupo não encontrado.';
-  if (/not_authenticated/i.test(message)) return 'Não foi possível entrar. Tente de novo.';
-  if (/anonymous sign-ins are disabled/i.test(message)) return 'O login anônimo está desligado no Supabase.';
+  if (/not_authenticated/i.test(message)) return 'Sua sessão expirou. Entre de novo.';
   if (/rate limit|too many|security purposes/i.test(message)) return 'Muitas tentativas. Aguarde um minuto e tente de novo.';
-    if (/already (been )?registered|already exists|email_exists/i.test(message)) return 'Este e-mail já está em uso em outra conta. Use “Entrar com e-mail”.';
+  if (/already (been )?registered|already exists|email_exists/i.test(message)) return 'Já existe uma conta com este e-mail. Use “Entrar”.';
+  if (/invalid login credentials/i.test(message)) return 'E-mail ou senha incorretos.';
+  if (/email not confirmed/i.test(message)) return 'Confirme seu e-mail pelo link que enviamos e depois entre.';
+  if (/password.*(short|weak|least)|weak_password/i.test(message)) return 'Senha muito fraca. Use pelo menos 8 caracteres.';
+  if (/same.*password|different from the old/i.test(message)) return 'Escolha uma senha diferente da anterior.';
   if (/signups? not allowed|user not found/i.test(message)) return 'Não existe conta com este e-mail.';
   if (/invalid.*email|email.*invalid|unable to validate email/i.test(message)) return 'E-mail inválido.';
   return message;
@@ -52,42 +55,65 @@ export function createSupabaseRemote(): Remote {
     }
   }
 
+  const accountOf = (u: { id: string; email?: string | null }): AccountInfo => ({ userId: u.id, email: u.email ?? '' });
+
+  /** Quem está logado. Não cria conta sozinho: sem login, o app volta para a tela de entrada. */
   async function ensureSession(): Promise<string> {
     const c = await client();
-    const current = await c.auth.getSession();
-    if (current.data.session?.user) return current.data.session.user.id;
-    const { data, error } = await c.auth.signInAnonymously();
-    if (error || !data.user) return fail(error ?? { message: 'not_authenticated' });
-    return data.user.id;
+    const { data, error } = await c.auth.getSession();
+    if (data.session?.user) return data.session.user.id;
+    // sem internet o token vencido não renova: isso não é "sessão expirada", o login só vale de novo quando voltar a conexão
+    if (!navigator.onLine || (error && /fetch|network/i.test(error.message))) throw new TypeError('Failed to fetch');
+    throw new AuthRequiredError();
   }
 
   return {
     ensureSession,
 
-    async getAccount() {
+    async currentAccount() {
       const c = await client();
-      const { data } = await c.auth.getSession(); // também processa o link do e-mail, se a página veio dele
-      if (!data.session) return null;
-      const { data: u, error } = await c.auth.getUser();
-      if (error || !u.user) return null;
-      return {
-        email: u.user.email ?? null,
-        pendingEmail: u.user.new_email ?? null,
-        isAnonymous: Boolean(u.user.is_anonymous),
-      };
+      const { data } = await c.auth.getSession(); // lê a sessão guardada e também o link do e-mail, se a página veio dele
+      return data.session?.user ? accountOf(data.session.user) : null;
     },
 
-    async linkEmail(email) {
-      await ensureSession(); // quem ainda não tem conta ganha uma anônima, que então recebe o e-mail
+    async signIn(email, password) {
       const c = await client();
-      const { error } = await c.auth.updateUser({ email }, { emailRedirectTo: returnUrl() });
+      const { data, error } = await c.auth.signInWithPassword({ email, password });
+      if (error || !data.user) return fail(error ?? { message: 'not_authenticated' });
+      return accountOf(data.user);
+    },
+
+    async signUp(email, password) {
+      const c = await client();
+      const { data, error } = await c.auth.signUp({ email, password, options: { emailRedirectTo: returnUrl() } });
+      if (error) fail(error);
+      return { account: data.session && data.user ? accountOf(data.user) : null };
+    },
+
+    async requestPasswordReset(email) {
+      const c = await client();
+      const { error } = await c.auth.resetPasswordForEmail(email, { redirectTo: returnUrl() });
       if (error) fail(error);
     },
 
-    async requestSignIn(email) {
+    async setPassword(password) {
       const c = await client();
-      const { error } = await c.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: returnUrl() } });
+      const { error } = await c.auth.updateUser({ password });
       if (error) fail(error);
+    },
+
+    async signOut() {
+      const c = await client();
+      const { error } = await c.auth.signOut({ scope: 'local' }); // só neste aparelho, sem precisar de internet
+      if (error) fail(error);
+    },
+
+    async findMyGroup() {
+      const c = await client();
+      const { data, error } = await c.from('groups').select('id, code, name').order('created_at').limit(1);
+      if (error) fail(error);
+      const row = data?.[0] as { id: string; code: string; name: string } | undefined;
+      return row ? groupFrom(row) : null;
     },
 
     async createGroup(name) {

@@ -1,6 +1,6 @@
 import type { Repo } from '../storage/repo';
 import type { Player } from '../domain/players';
-import type { Remote, SyncResult } from './types';
+import { AuthRequiredError, type Remote, type SyncResult } from './types';
 
 /** Falha por falta de conexão (não é erro do servidor). */
 export function isNetworkError(e: unknown): boolean {
@@ -13,7 +13,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 /**
  * Uma rodada de sincronização:
- *  1. login anônimo;
+ *  1. confere o login;
  *  2. confirma os jogadores no grupo (o servidor pode devolver outro ID, que é adotado);
  *  3. envia a fila (partidas novas e exclusões), pelo UUID, sem duplicar;
  *  4. baixa jogadores e partidas do grupo e acerta o que foi excluído por quem registrou.
@@ -80,6 +80,6 @@ export async function runSync(repo: Repo, remote: Remote, now: () => number = Da
     result.ok = result.failed === 0;
     return result;
   } catch (e) {
-    return { ...result, ok: false, error: messageOf(e), network: isNetworkError(e) };
+    return { ...result, ok: false, error: messageOf(e), network: isNetworkError(e), authRequired: e instanceof AuthRequiredError };
   }
 }

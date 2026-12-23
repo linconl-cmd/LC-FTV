@@ -159,7 +159,7 @@ A voz só fala depois de um toque seu na tela (regra dos navegadores). Como a pr
 Sem configuração, o app é 100% local e a tela "Grupo online" só explica isso. Para ligar, você precisa de um projeto gratuito no [Supabase](https://supabase.com).
 
 1. Crie um projeto no Supabase.
-2. Em **Authentication › Providers**, ative **Allow anonymous sign-ins**.
+2. Em **Authentication › Providers**, deixe o provedor **Email** ligado (e-mail e senha). Não precisa de login anônimo.
 3. Em **SQL Editor**, rode o conteúdo de [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
 4. Em **Project Settings › API**, copie a **URL** e a chave **anon / publishable**.
 5. Copie `.env.example` para `.env.local` e preencha:
@@ -173,11 +173,17 @@ Sem configuração, o app é 100% local e a tela "Grupo online" só explica isso
 
 > **Nunca coloque a chave `service_role` no app.** Use só a chave pública (`anon`). A segurança vem das regras de acesso (RLS) do SQL: só membros do grupo leem e gravam, e só quem registrou uma partida pode excluí-la. Essas variáveis são embutidas no app na hora do build, por isso a chave precisa ser a pública.
 
-### Proteger a conta com e-mail (opcional)
+### Login (e-mail e senha)
 
-Por padrão a conta online é anônima e vive só neste aparelho. Na tela **Grupo online** há o cartão **Proteger minha conta**: você informa um e-mail, recebe um link e toca nele. O app abre e conclui sozinho. A conta anônima atual é a que ganha o e-mail, então as partidas já registradas continuam suas. Em outro aparelho (ou depois de limpar o navegador), use **Já tenho conta: entrar com e-mail** e depois entre no grupo pelo código.
+Com o online configurado, a **primeira abertura** do app mostra a tela de login (**Entrar**, **Criar conta** ou **Esqueci a senha**). Depois do primeiro login o app guarda a conta no aparelho: ele abre direto, funciona **sem internet** e sincroniza sozinho quando a conexão voltar. A primeira entrada precisa de internet. Sem as variáveis do Supabase (modo 100% local) não há login.
 
-Configuração no Supabase (**Authentication → URL Configuration**): defina a **Site URL** com o endereço onde o app está publicado e inclua esse endereço, com `/**` no fim, em **Redirect URLs**. Para testar localmente, `http://localhost:5173/**`. Sem isso o link do e-mail leva para o lugar errado.
+- **Criar conta:** com "Confirm email" ligado no Supabase, o app envia um link. Ao abrir o link, a pessoa volta ao app já logada.
+- **Esqueci a senha:** envia um link; ao abri-lo, o app pede a senha nova.
+- **Sair da conta** (tela Grupo online): o aparelho deixa de sincronizar e o que estava pendente na fila é descartado; as partidas já salvas continuam no aparelho.
+- Num aparelho novo, entre com o mesmo e-mail e senha: o app recupera o grupo da conta automaticamente.
+- Se a sessão expirar (por exemplo, depois de muito tempo sem abrir o app), a tela de login volta; os dados do aparelho não se perdem.
+
+Configuração no Supabase (**Authentication → URL Configuration**): defina a **Site URL** com o endereço onde o app está publicado e inclua esse endereço, com `/**` no fim, em **Redirect URLs** (para testar localmente, `http://localhost:5173/**`). Sem isso os links dos e-mails levam para o lugar errado. Como o login agora é obrigatório, desligue **Allow anonymous sign-ins** em **Authentication → Sign In / Providers**.
 
 ### Como funciona
 
@@ -190,7 +196,7 @@ Configuração no Supabase (**Authentication → URL Configuration**): defina a 
 
 ### Limites
 
-- A identidade é o login anônimo do aparelho. **Se você limpar os dados do site, perde a identidade** e deixa de poder excluir as partidas que registrou (elas continuam no grupo).
+- A identidade é a sua conta (e-mail e senha): trocar de aparelho ou limpar os dados do site não faz perder o acesso. Só quem registrou uma partida pode excluí-la.
 - A classificação é calculada de todas as partidas guardadas no aparelho, do grupo ou não.
 - O código do grupo dá acesso a quem o souber. Não há limite de tentativas no servidor.
 - Não testei o grupo contra um projeto Supabase real. O motor de envio é testado com um servidor simulado, que segue as mesmas regras do SQL.
@@ -234,7 +240,7 @@ O teste "recarregar offline no meio do jogo" é **manual**, porque depende do se
 
 ## Fora desta versão
 
-Reconhecimento de voz, placar ao vivo em outro aparelho, login obrigatório (a proteção por e-mail é opcional), melhor de 3 sets e controle do saque por jogador.
+Reconhecimento de voz, placar ao vivo em outro aparelho, login com Google, melhor de 3 sets e controle do saque por jogador.
 
 ## Observação sobre dependências
 

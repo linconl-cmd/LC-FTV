@@ -53,6 +53,8 @@ export function Group({ sync, onBack }: Props) {
         </p>
       )}
 
+      {sync.configured && <AccountCard sync={sync} />}
+
       {sync.configured && sync.group && (
         <>
           <section className="card">
@@ -76,8 +78,6 @@ export function Group({ sync, onBack }: Props) {
               Sincronizar
             </button>
           </section>
-
-          <AccountCard sync={sync} allowSignIn={false} />
 
           <button className="btn btn-danger btn-wide" onClick={() => setConfirmLeave(true)}>
             Sair do grupo
@@ -136,8 +136,6 @@ export function Group({ sync, onBack }: Props) {
               Entrar no grupo
             </button>
           </section>
-
-          <AccountCard sync={sync} allowSignIn />
 
           {!sync.view.online && <p className="info">Você está offline. Conecte-se à internet para criar ou entrar num grupo.</p>}
           {error && <p className="error" role="alert">{error}</p>}

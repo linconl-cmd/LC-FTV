@@ -1,5 +1,5 @@
 -- LC-FTV: grupos, jogadores e partidas compartilhados.
--- Antes de usar: no painel do Supabase, ative Authentication > Providers > "Allow anonymous sign-ins".
+-- Antes de usar: no painel do Supabase, deixe Authentication > Providers > Email ligado. O app exige login por e-mail e senha.
 -- O app usa SOMENTE a chave pública (anon). Nunca coloque a service_role no app.
 
 create extension if not exists pgcrypto;

@@ -11,6 +11,7 @@ import { GameOver } from './screens/GameOver';
 import { History } from './screens/History';
 import { Standings } from './screens/Standings';
 import { Group } from './screens/Group';
+import { Login } from './screens/Login';
 import { useSync } from './hooks/useSync';
 import { ONLINE_CONFIGURED } from './sync/config';
 import { createSupabaseRemote } from './sync/supabaseRemote';
@@ -174,6 +175,9 @@ export function App() {
       </main>
     );
   }
+
+  // Primeira abertura (ou sessão expirada): só o login. Depois dele o app abre direto e funciona offline.
+  if (sync.needsLogin) return <Login sync={sync} online={online} />;
 
   const finished = match !== null && !inProgress;
   // Qualquer partida ainda não guardada (inclusive o fim de jogo) bloqueia a atualização.

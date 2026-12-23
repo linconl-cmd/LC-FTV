@@ -7,7 +7,7 @@ import { createMatch, scorePoint } from '../domain/session';
 import { DEFAULT_CONFIG } from '../domain/types';
 import { createRepo, type Repo } from '../storage/repo';
 import { runSync } from './engine';
-import type { GroupInfo, Remote, RemotePlayer } from './types';
+import { AuthRequiredError, type GroupInfo, type Remote, type RemotePlayer } from './types';
 
 /** Servidor simulado: guarda tudo em memória, com as mesmas regras do SQL. */
 function fakeServer() {
@@ -263,6 +263,30 @@ describe('sincronização', () => {
     const [op] = await repo.listOutbox();
     expect(op?.attempts).toBe(1);
     expect(op?.lastError).toMatch(/row-level security/);
+  });
+
+  it('sessão expirada pede login de novo e não perde a fila', async () => {
+    const s = fakeServer();
+    const repo = newRepo();
+    await joined(repo, s);
+    await addMatch(repo, 'm1', ['Ana', 'Bia', 'Caio', 'Davi'], s.group.id);
+    const expired: Remote = { ...s.remoteFor('u1'), ensureSession: async () => { throw new AuthRequiredError(); } };
+    const r = await runSync(repo, expired);
+    expect(r).toMatchObject({ ok: false, authRequired: true });
+    expect(await repo.countOutbox()).toBe(1);
+    // depois de entrar de novo, o que estava na fila é enviado
+    expect(await runSync(repo, s.remoteFor('u1'))).toMatchObject({ ok: true, sent: 1 });
+  });
+
+  it('a conta fica guardada no aparelho e some ao sair', async () => {
+    const repo = newRepo();
+    expect(await repo.getAccount()).toBeNull();
+    await repo.setAccount({ userId: 'u1', email: 'ana@exemplo.com' });
+    expect(await repo.getAccount()).toEqual({ userId: 'u1', email: 'ana@exemplo.com' });
+    expect(await repo.getUserId()).toBe('u1');
+    await repo.clearAccount();
+    expect(await repo.getAccount()).toBeNull();
+    expect(await repo.getUserId()).toBeNull();
   });
 
   it('ao entrar no grupo, as partidas locais antigas entram na fila', async () => {

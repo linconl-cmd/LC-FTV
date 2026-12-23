@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidGroupCode, normalizeGroupCode } from '../domain/groupCode';
 import type { SyncView } from '../domain/sync';
 import { isNetworkError, runSync } from '../sync/engine';
+import { needsLogin, type LocalAccount } from '../domain/auth';
 import { normalizeEmail } from '../domain/email';
-import type { AccountInfo, AccountRemote, GroupInfo, Remote } from '../sync/types';
+import type { AccountInfo, AuthRemote, GroupInfo, Remote } from '../sync/types';
 import type { Repo } from '../storage/repo';
 
 /**
@@ -42,6 +43,7 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     try {
       const r = await runSync(repo, remote);
       if (r.skipped) return;
+      if (r.authRequired) setSessionLost(true);
       setFailed(!r.ok); // offline de verdade o indicador mostra "Offline"; servidor fora do ar aparece como erro
       setError(r.ok ? null : r.network ? 'Sem conexão com o servidor. Os envios continuam na fila e serão tentados de novo.' : (r.error ?? null));
       if (r.sent + r.pulled + r.removed > 0) setVersion((v) => v + 1);
@@ -111,80 +113,132 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     setVersion((v) => v + 1);
   }, [repo, refresh]);
 
-  // ---- conta protegida por e-mail (opcional) ----
-  const [account, setAccount] = useState<AccountInfo | null>(null);
+  // ---- conta (login obrigatório na primeira abertura; depois vale offline) ----
+  const [account, setAccount] = useState<LocalAccount | null>(null);
+  const [accountLoaded, setAccountLoaded] = useState(false);
+  const [sessionLost, setSessionLost] = useState(false);
+  /** Voltou do link "esqueci a senha": mostra a tela de nova senha. */
+  const [recovering, setRecovering] = useState(() => /type=recovery/.test(window.location.hash));
 
-  const loadAccount = useCallback(async () => {
-    if (!remote?.getAccount) return;
+  // ao abrir: usa a conta guardada no aparelho; se não houver, tenta a sessão (ex.: voltou do link do e-mail)
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    (async () => {
+      let acc = await repo.getAccount().catch(() => null);
+      if (!acc && remote?.currentAccount) {
+        try {
+          const found = await remote.currentAccount();
+          if (found) {
+            acc = found;
+            await repo.setAccount(found);
+          }
+        } catch {
+          /* offline: segue para a tela de login */
+        }
+      }
+      if (!alive) return;
+      setAccount(acc);
+      setAccountLoaded(true);
+      if (acc) setUserId(acc.userId);
+      if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [enabled, repo, remote]);
+
+  const login = needsLogin({ configured: remote !== null, loaded: accountLoaded, account, sessionLost });
+
+  /** Depois de entrar: guarda a conta, troca de dono se preciso e recupera o grupo. */
+  const adopt = useCallback(
+    async (acc: AccountInfo) => {
+      const previous = await repo.getAccount().catch(() => null);
+      if (previous && previous.userId !== acc.userId) await repo.leaveGroup(); // outra pessoa neste aparelho: não mistura os grupos
+      await repo.setAccount(acc);
+      setAccount(acc);
+      setUserId(acc.userId);
+      setSessionLost(false);
+      setRecovering(false);
+      if (!(await repo.getGroup()) && remote?.findMyGroup) {
+        try {
+          const g = await remote.findMyGroup();
+          if (g) await repo.setGroup(g);
+        } catch {
+          /* sem grupo por enquanto: dá para entrar pelo código */
+        }
+      }
+      await refresh();
+      setVersion((v) => v + 1);
+      void run();
+    },
+    [repo, remote, refresh, run],
+  );
+
+  /** Roda uma ação do servidor e traduz o erro. Devolve a mensagem, ou null se deu certo. */
+  const guarded = useCallback(async (fn: (r: AuthRemote) => Promise<void>): Promise<string | null> => {
+    if (!remote?.signIn || !remote.signUp || !remote.signOut || !remote.requestPasswordReset || !remote.setPassword) {
+      return 'O recurso online não está configurado neste app.';
+    }
     try {
-      setAccount(await remote.getAccount());
-    } catch {
-      /* offline: mantém o último estado conhecido */
+      await fn(remote as AuthRemote);
+      return null;
+    } catch (e) {
+      if (isNetworkError(e)) return 'Sem conexão com a internet. Para entrar pela primeira vez, conecte-se.';
+      return e instanceof Error ? e.message : 'Não foi possível concluir.';
     }
   }, [remote]);
 
-  // ao abrir o app (inclui voltar do link do e-mail) e quando o grupo muda
-  useEffect(() => {
-    if (enabled && group) void loadAccount();
-  }, [enabled, group, loadAccount]);
+  const signIn = useCallback(
+    (email: string, password: string) => guarded(async (r) => adopt(await r.signIn(normalizeEmail(email), password))),
+    [guarded, adopt],
+  );
 
-  // volta do link do e-mail: o Supabase lê o token da URL ao criar o cliente
-  const [accountNotice, setAccountNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!enabled || !remote) return;
-    const hash = window.location.hash;
-    if (!/access_token=|error_code=|error_description=/.test(hash)) return;
-    const params = new URLSearchParams(hash.replace(/^#/, ''));
-    if (params.get('error_code') || params.get('error')) {
-      setAccountNotice(
-        params.get('error_code') === 'otp_expired'
-          ? 'O link do e-mail expirou ou já foi usado. Peça um novo.'
-          : 'Não foi possível confirmar pelo link. Peça um novo.',
-      );
-      history.replaceState(null, '', window.location.pathname + window.location.search);
-      return;
+  /** Devolve { error } ou { confirm: true } quando falta confirmar o e-mail. */
+  const signUp = useCallback(
+    async (email: string, password: string): Promise<{ error: string | null; confirm: boolean }> => {
+      let confirm = false;
+      const error = await guarded(async (r) => {
+        const { account: acc } = await r.signUp(normalizeEmail(email), password);
+        if (acc) await adopt(acc);
+        else confirm = true;
+      });
+      return { error, confirm };
+    },
+    [guarded, adopt],
+  );
+
+  const resetPassword = useCallback((email: string) => guarded((r) => r.requestPasswordReset(normalizeEmail(email))), [guarded]);
+
+  const setNewPassword = useCallback(
+    (password: string) =>
+      guarded(async (r) => {
+        await r.setPassword(password);
+        const acc = await r.currentAccount();
+        if (acc) await adopt(acc);
+        setRecovering(false);
+      }),
+    [guarded, adopt],
+  );
+
+  /** Sai da conta neste aparelho. Os dados continuam aqui, mas o que estava na fila de envio é descartado. */
+  const signOut = useCallback(async (): Promise<string | null> => {
+    try {
+      await remote?.signOut?.();
+    } catch {
+      /* a sessão local é apagada de qualquer jeito abaixo */
     }
-    void (async () => {
-      try {
-        const a = await remote.getAccount?.();
-        setAccount(a ?? null);
-        setUserId(await remote.ensureSession());
-        setAccountNotice(a && !a.isAnonymous ? 'E-mail confirmado! Sua conta está protegida.' : null);
-        setVersion((v) => v + 1);
-        void run();
-      } catch {
-        setAccountNotice('Não foi possível confirmar agora. Tente de novo com internet.');
-      }
-      history.replaceState(null, '', window.location.pathname + window.location.search);
-    })();
-  }, [enabled, remote, run]);
-
-  /** Roda uma ação de conta e traduz o erro. Devolve a mensagem, ou null se deu certo. */
-  const accountAction = useCallback(
-    async (fn: (r: AccountRemote) => Promise<void>): Promise<string | null> => {
-      if (!remote?.getAccount || !remote.linkEmail || !remote.requestSignIn ) {
-        return 'O recurso online não está configurado neste app.';
-      }
-      try {
-        await fn(remote as AccountRemote);
-        return null;
-      } catch (e) {
-        if (isNetworkError(e)) return 'Sem conexão com o servidor. Tente de novo quando estiver online.';
-        return e instanceof Error ? e.message : 'Não foi possível concluir.';
-      }
-    },
-    [remote],
-  );
-
-  const linkEmail = useCallback(
-    async (email: string) => {
-      const m = await accountAction((r) => r.linkEmail(normalizeEmail(email)));
-      if (m === null) await loadAccount();
-      return m;
-    },
-    [accountAction, loadAccount],
-  );
-  const requestSignIn = useCallback((email: string) => accountAction((r) => r.requestSignIn(normalizeEmail(email))), [accountAction]);
+    await repo.leaveGroup();
+    await repo.clearAccount();
+    setAccount(null);
+    setUserId(null);
+    setSessionLost(false);
+    setFailed(false);
+    setError(null);
+    await refresh();
+    setVersion((v) => v + 1);
+    return null;
+  }, [remote, repo, refresh]);
 
   const view: SyncView = useMemo(() => ({ online, syncing, pending, failed }), [online, syncing, pending, failed]);
 
@@ -203,11 +257,13 @@ export function useSync(repo: Repo, remote: Remote | null, enabled: boolean) {
     joinGroup,
     leave,
     account,
-    loadAccount,
-    linkEmail,
-    requestSignIn,
-    accountNotice,
-    clearAccountNotice: () => setAccountNotice(null),
+    needsLogin: login,
+    recovering,
+    signIn,
+    signUp,
+    resetPassword,
+    setNewPassword,
+    signOut,
   };
 }
 

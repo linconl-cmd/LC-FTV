@@ -24,26 +24,30 @@ export interface OutboxOp {
   lastError: string | null;
 }
 
-/** Situação da conta: anônima ou protegida por e-mail. */
+/** Conta do usuário (e-mail e senha). */
 export interface AccountInfo {
-  email: string | null;
-  /** E-mail informado que ainda não foi confirmado. */
-  pendingEmail: string | null;
-  isAnonymous: boolean;
+  userId: string;
+  email: string;
 }
 
-/** Proteção opcional da conta por e-mail (o app funciona sem ela). */
-export interface AccountRemote {
-  getAccount(): Promise<AccountInfo | null>;
-  /** Liga um e-mail à conta atual e envia o link de confirmação. */
-  linkEmail(email: string): Promise<void>;
-  /** Envia o link para entrar numa conta já protegida (outro aparelho ou dados apagados). */
-  requestSignIn(email: string): Promise<void>;
+/** Entrar, criar conta e sair. O login fica guardado no aparelho e vale offline. */
+export interface AuthRemote {
+  /** Conta da sessão já guardada no aparelho (não precisa de internet); também lê o link do e-mail. */
+  currentAccount(): Promise<AccountInfo | null>;
+  signIn(email: string, password: string): Promise<AccountInfo>;
+  /** Com "Confirm email" ligado no Supabase, a conta só vale depois do link; aí `account` vem null. */
+  signUp(email: string, password: string): Promise<{ account: AccountInfo | null }>;
+  /** Envia o link para criar uma senha nova. */
+  requestPasswordReset(email: string): Promise<void>;
+  setPassword(password: string): Promise<void>;
+  signOut(): Promise<void>;
+  /** Grupo de que esta conta já é membro (recupera o grupo num aparelho novo). */
+  findMyGroup(): Promise<GroupInfo | null>;
 }
 
 /** O que o motor de sincronização precisa do servidor. */
-export interface Remote extends Partial<AccountRemote> {
-  /** Garante o login anônimo e devolve o ID do usuário. */
+export interface Remote extends Partial<AuthRemote> {
+  /** Devolve o ID de quem está logado; sem login (ou sessão expirada) lança AuthRequiredError. */
   ensureSession(): Promise<string>;
   createGroup(name: string): Promise<GroupInfo>;
   joinGroup(code: string): Promise<GroupInfo>;
@@ -64,6 +68,16 @@ export interface SyncResult {
   pulled: number;
   removed: number;
   error?: string;
+  /** O servidor não reconhece mais o login: é preciso entrar de novo. */
+  authRequired?: boolean;
   /** Falha por falta de conexão (a fila continua e tenta de novo depois). */
   network?: boolean;
+}
+
+/** A sessão não existe ou expirou: a tela de login volta (os dados do aparelho continuam). */
+export class AuthRequiredError extends Error {
+  readonly code = 'auth_required';
+  constructor() {
+    super('Sua sessão expirou. Entre de novo.');
+  }
 }

@@ -7,6 +7,7 @@ import { sanitizeMatch, type Match } from '../domain/session';
 import { remapRecord } from '../domain/sync';
 import type { Team } from '../domain/types';
 import type { GroupInfo, OutboxOp } from '../sync/types';
+import type { LocalAccount } from '../domain/auth';
 
 interface Schema extends DBSchema {
   matches: { key: string; value: MatchRecord; indexes: { 'by-ended': number } };
@@ -21,6 +22,7 @@ const ACTIVE = 'activeMatch';
 const REMEMBERED = 'remembered';
 const GROUP = 'group';
 const USER = 'userId';
+const ACCOUNT = 'account';
 const LAST_SYNC = 'lastSync';
 
 export function createRepo(dbName = 'lc-ftv') {
@@ -198,6 +200,23 @@ export function createRepo(dbName = 'lc-ftv') {
     },
     async setUserId(id: string): Promise<void> {
       await (await db()).put('kv', id, USER);
+    },
+    // ---------- conta (login guardado no aparelho) ----------
+    async getAccount(): Promise<LocalAccount | null> {
+      const v = (await (await db()).get('kv', ACCOUNT)) as Partial<LocalAccount> | undefined;
+      return v && typeof v.userId === 'string' && typeof v.email === 'string' ? { userId: v.userId, email: v.email } : null;
+    },
+    async setAccount(a: LocalAccount): Promise<void> {
+      const tx = (await db()).transaction('kv', 'readwrite');
+      await tx.store.put(a, ACCOUNT);
+      await tx.store.put(a.userId, USER);
+      await tx.done;
+    },
+    async clearAccount(): Promise<void> {
+      const tx = (await db()).transaction('kv', 'readwrite');
+      await tx.store.delete(ACCOUNT);
+      await tx.store.delete(USER);
+      await tx.done;
     },
     async getLastSync(): Promise<number | null> {
       const v = await (await db()).get('kv', LAST_SYNC);
