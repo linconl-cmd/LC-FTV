@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FILTER_LABELS, type DateFilter } from '../domain/dateFilters';
 import type { MatchRecord } from '../domain/record';
 import { computeStandings, topRows, type StandingsKind } from '../domain/standings';
+import { PlayerDetail } from './PlayerDetail';
 import { sharePng } from '../services/share';
 import { renderTableCard } from '../services/shareImage';
 import type { Repo } from '../storage/repo';
@@ -37,6 +38,7 @@ export function Standings({ repo, refreshKey, onBack }: Props) {
     };
   }, [repo, refreshKey]);
 
+  const [selected, setSelected] = useState<{ key: string; name: string } | null>(null);
   const rows = useMemo(() => computeStandings(records ?? [], kind, filter, now), [records, kind, filter, now]);
   const kindLabel = KINDS.find(([k]) => k === kind)?.[1] ?? '';
 
@@ -57,6 +59,19 @@ export function Standings({ repo, refreshKey, onBack }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (selected && records) {
+    return (
+      <PlayerDetail
+        records={records}
+        playerId={selected.key}
+        name={selected.name}
+        filter={filter}
+        onFilter={setFilter}
+        onBack={() => setSelected(null)}
+      />
+    );
   }
 
   return (
@@ -114,7 +129,15 @@ export function Standings({ repo, refreshKey, onBack }: Props) {
               {rows.map((r) => (
                 <tr key={r.key} className={r.position === 1 ? 'first' : ''}>
                   <td>{r.position}</td>
-                  <td className="left name">{r.name}</td>
+                  <td className="left name">
+                    {kind === 'players' ? (
+                      <button className="name-btn" onClick={() => setSelected({ key: r.key, name: r.name })}>
+                        {r.name} ›
+                      </button>
+                    ) : (
+                      r.name
+                    )}
+                  </td>
                   <td>{r.games}</td>
                   <td>{r.wins}</td>
                   <td>{r.losses}</td>
@@ -125,6 +148,7 @@ export function Standings({ repo, refreshKey, onBack }: Props) {
             </tbody>
           </table>
           <p className="legend">J jogos · V vitórias · D derrotas · SG saldo de pontos · Pts: vitória = 3, derrota = 0</p>
+          {kind === 'players' && <p className="legend">Toque no nome de um jogador para ver as partidas, os parceiros e os pontos dele.</p>}
         </div>
       )}
 

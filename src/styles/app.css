@@ -207,6 +207,23 @@ p.error { padding-left: 14px; }
 .standings .pts { color: var(--accent); font-weight: 900; font-size: 1.2rem; }
 .standings tr.first td:first-child { color: var(--accent); font-weight: 900; }
 .legend { font-size: 0.8rem; opacity: 0.75; }
+
+/* ---------- desempenho do jogador ---------- */
+.name-btn { min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: left; text-decoration: underline; text-decoration-color: #777; text-underline-offset: 4px; cursor: pointer; overflow-wrap: anywhere; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 6px; text-align: center; }
+.stat-grid div { display: flex; flex-direction: column; gap: 2px; }
+.stat-grid strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.stat-grid strong.pts { color: var(--accent); }
+.stat-grid span { font-size: 0.75rem; opacity: 0.75; }
+.game-list { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 8px; }
+.game { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-left-width: 6px; border-radius: 12px; background: var(--card); }
+.game.win { border-left-color: #2e7d32; }
+.game.loss { border-left-color: var(--danger); }
+.game-score { display: flex; flex-direction: column; align-items: center; min-width: 64px; font-variant-numeric: tabular-nums; }
+.game-score strong { font-size: 1.2rem; }
+.game-result { font-weight: 900; font-size: 0.85rem; opacity: 0.85; }
+.game-info { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.game-info small { opacity: 0.7; }
 .info { background: #1a1a1a; border-radius: 10px; padding: 10px 14px; font-weight: 600; }
 .go-msg { margin: 0; font-weight: 700; }
 .go-actions .btn-share { grid-column: 1 / -1; }
